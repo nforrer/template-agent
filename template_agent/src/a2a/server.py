@@ -4,12 +4,42 @@ from a2a.server.apps import A2AStarletteApplication
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import InMemoryTaskStore
 from a2a.types import AgentCapabilities, AgentCard, AgentSkill
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.types import ASGIApp
 
-from template_agent.src.a2a.agent_executor import TemplateAgentExecutor
+from template_agent.src.a2a.agent_executor import (
+    TemplateAgentExecutor,
+    a2a_bearer_token,
+)
 from template_agent.src.settings import settings
 from template_agent.utils.pylogger import get_python_logger
 
 logger = get_python_logger(settings.PYTHON_LOG_LEVEL)
+
+
+class BearerTokenMiddleware(BaseHTTPMiddleware):
+    """Extract the Bearer token from incoming A2A requests.
+
+    Stores the token in a context variable so the executor can forward it
+    to the MCP server.
+    """
+
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        """Store the Authorization Bearer token and forward the request."""
+        token: str | None = None
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+
+        reset_token = a2a_bearer_token.set(token)
+        try:
+            return await call_next(request)
+        finally:
+            a2a_bearer_token.reset(reset_token)
 
 
 def build_agent_card() -> AgentCard:
@@ -36,7 +66,7 @@ def build_agent_card() -> AgentCard:
     )
 
 
-def create_a2a_app():
+def create_a2a_app() -> ASGIApp:
     """Create and configure the A2A Starlette application."""
     agent_card = build_agent_card()
 
@@ -50,4 +80,6 @@ def create_a2a_app():
         http_handler=request_handler,
     )
 
-    return server.build()
+    a2a_app = server.build()
+    a2a_app.add_middleware(BearerTokenMiddleware)
+    return a2a_app

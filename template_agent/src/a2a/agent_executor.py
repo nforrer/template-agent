@@ -1,5 +1,6 @@
 """A2A agent executor that bridges A2A protocol requests to the template agent."""
 
+import contextvars
 import logging
 
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -10,6 +11,12 @@ from template_agent.src.core.manager import AgentManager
 from template_agent.src.schema import StreamRequest
 
 logger = logging.getLogger(__name__)
+
+# Stores the Bearer token from the incoming A2A HTTP request so the executor
+# can forward it to the MCP server.  Set by BearerTokenMiddleware in server.py.
+a2a_bearer_token: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "a2a_bearer_token", default=None
+)
 
 
 class TemplateAgentExecutor(AgentExecutor):
@@ -22,9 +29,11 @@ class TemplateAgentExecutor(AgentExecutor):
     ) -> None:
         """Execute an A2A request by forwarding it to the template agent."""
         query = context.get_user_input()
+        token = a2a_bearer_token.get()
         logger.info("Executing A2A request for query: %s", query)
+        logger.info("Bearer token present: %s", "Yes" if token else "No")
 
-        agent_manager = AgentManager()
+        agent_manager = AgentManager(redhat_sso_token=token)
         request = StreamRequest(message=query, stream_tokens=False)
 
         result_parts = []
